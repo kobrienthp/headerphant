@@ -26,12 +26,13 @@
 
 #pragma once
 
-#include <stddef.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdlib.h>
 
 typedef enum {
-	ARENA_ERR_OK,
-	ARENA_ERR_ALLOC,
+    ARENA_ERR_OK,
+    ARENA_ERR_ALLOC,
 } arena_err_e;
 
 /**
@@ -41,7 +42,13 @@ typedef enum {
  * - `size_t n`: Capacity in bytes.
  * - `size_t len`: Bytes allocated since initialization or reset.
  */
-typedef struct arena_s arena_t;
+typedef struct arena_s {
+    size_t n;
+    size_t len;
+
+    arena_err_e err;
+    unsigned char *mem_block;
+} arena_t;
 
 /**
  * @brief Initialize an empty arena in caller-provided storage.
@@ -49,38 +56,101 @@ typedef struct arena_s arena_t;
  * @param[in] n Capacity in bytes.
  * @post err is ARENA_ERR_ALLOC if backing storage cannot be allocated.
  */
-static inline void arena_pinit(arena_t *const are, const size_t n);
+static inline void arena_pinit(arena_t *const are, const size_t n) {
+    if (are == NULL) {
+        return;
+    }
+
+    unsigned char *mem_block =
+        (unsigned char *)malloc(sizeof(unsigned char) * n);
+
+    if (mem_block == NULL) {
+        are->err = ARENA_ERR_ALLOC;
+        return;
+    }
+
+    are->n = n;
+    are->len = 0U;
+    are->err = ARENA_ERR_OK;
+    are->mem_block = mem_block;
+}
 
 /**
  * @brief Initialize an empty arena.
  * @param[in] n Capacity in bytes.
- * @return Arena to release with arena_destroy(are, true), or NULL if the arena object cannot be allocated.
- * @post On backing storage allocation failure, the returned arena has err set to ARENA_ERR_ALLOC.
+ * @return Arena to release with arena_destroy(are, true), or NULL if the arena
+ * object cannot be allocated.
+ * @post On backing storage allocation failure, the returned arena has err set
+ * to ARENA_ERR_ALLOC.
  */
-static inline arena_t *arena_init(const size_t n);
+static inline arena_t *arena_init(const size_t n) {
+    arena_t *are = (arena_t *)malloc(sizeof(arena_t));
+
+    if (are == NULL) {
+        return NULL;
+    }
+
+    arena_pinit(are, n);
+
+    return are;
+}
 
 /**
  * @brief Discard allocations while retaining arena storage.
  * @param[in,out] are Initialized arena.
- * @post Clear len and restore ARENA_ERR_OK. The next allocation reuses the start
- * of the same storage with the full capacity available.
+ * @post Clear len and restore ARENA_ERR_OK. The next allocation reuses the
+ * start of the same storage with the full capacity available.
  */
-static inline void arena_reset(arena_t *const are);
+static inline void arena_reset(arena_t *const are) {
+    if (are == NULL) {
+        return;
+    };
+
+    are->len = 0U;
+    are->err = ARENA_ERR_OK;
+}
 
 /**
  * @brief Free the arena's backing storage.
  * @param[in,out] are Initialized arena or NULL.
  * @param[in] free_self Free the arena object if true or reset it if false.
  */
-static inline void arena_destroy(arena_t *const are, const bool free_self);
+static inline void arena_destroy(arena_t *const are, const bool free_self) {
+    if (are == NULL) {
+        return;
+    }
+
+    free(are->mem_block);
+
+    if (free_self) {
+        free(are);
+    } else {
+        arena_reset(are);
+    }
+}
 
 /**
  * @brief Reserve len bytes until reset or destruction.
  * @param[in,out] are Initialized arena.
  * @param[in] len Number of bytes to reserve.
  * @return Pointer to arena-owned bytes, or NULL if the request does not fit.
- * @post An exact fit succeeds. Increase are->len by the requested byte count on success.
- * @post Even for a request of SIZE_MAX bytes, failure sets ARENA_ERR_ALLOC without
- * changing len, capacity or previous allocations.
+ * @post An exact fit succeeds. Increase are->len by the requested byte count on
+ * success.
+ * @post Even for a request of SIZE_MAX bytes, failure sets ARENA_ERR_ALLOC
+ * without changing len, capacity or previous allocations.
  */
-static inline void *arena_alloc(arena_t *const are, const size_t len);
+static inline void *arena_alloc(arena_t *const are, const size_t len) {
+    if (are == NULL) {
+        return NULL;
+    }
+
+    if (len > are->n - are->len) {
+        are->err = ARENA_ERR_ALLOC;
+        return NULL;
+    }
+
+    are->len += len;
+    are->err = ARENA_ERR_OK;
+
+    return are->mem_block + are->len - len;
+}
